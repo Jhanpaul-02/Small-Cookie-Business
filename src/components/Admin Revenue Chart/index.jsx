@@ -1,19 +1,63 @@
 import "./styles.css";
 
-const sampleRevenue = [
-  { day: "Mon", amount: 135 },
-  { day: "Tue", amount: 148 },
-  { day: "Wed", amount: 152 },
-  { day: "Thu", amount: 182 },
-  { day: "Fri", amount: 205 },
-  { day: "Sat", amount: 170 },
-  { day: "Sun", amount: 144 },
-];
+const manilaDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Manila",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
-export default function AdminRevenueChart() {
-  const maxRevenue = Math.max(
-    ...sampleRevenue.map((item) => item.amount),
+const manilaDayFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Manila",
+  weekday: "short",
+});
+
+export default function AdminRevenueChart({
+  orders = [],
+  isLoading = false,
+  error = "",
+}) {
+  const [year, month, day] = manilaDateFormatter
+    .format(new Date())
+    .split("-")
+    .map(Number);
+
+  const today = new Date(Date.UTC(year, month - 1, day));
+  const daysSinceMonday = (today.getUTCDay() + 6) % 7;
+  const monday = new Date(today);
+  monday.setUTCDate(today.getUTCDate() - daysSinceMonday);
+
+  const weeklyRevenue = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(monday);
+    date.setUTCDate(monday.getUTCDate() + index);
+
+    return {
+      dateKey: manilaDateFormatter.format(date),
+      day: manilaDayFormatter.format(date),
+      amount: 0,
+    };
+  });
+
+  const revenueByDate = new Map(
+    weeklyRevenue.map((day) => [day.dateKey, day]),
   );
+
+  for (const order of orders) {
+    if (order.paymentStatus !== "paid" || !order.paidAt) continue;
+
+    const paymentDate = manilaDateFormatter.format(new Date(order.paidAt));
+    const revenueDay = revenueByDate.get(paymentDate);
+
+    if (revenueDay) {
+      revenueDay.amount += order.totalAmount;
+    }
+  }
+
+  const maxRevenue = Math.max(
+    1,
+    ...weeklyRevenue.map((item) => item.amount),
+  );
+  const hasRevenue = weeklyRevenue.some((item) => item.amount > 0);
 
   return (
     <section
@@ -21,22 +65,38 @@ export default function AdminRevenueChart() {
       aria-labelledby="admin-revenue-chart-title"
     >
       <h2 id="admin-revenue-chart-title">Weekly revenue</h2>
-      <p>Sample data only—not actual sales.</p>
+      <p>Paid orders this week, Monday–Sunday (Manila time).</p>
 
-      <div className="admin-revenue-chart__bars">
-        {sampleRevenue.map((item) => (
-          <div className="admin-revenue-chart__day" key={item.day}>
-            <span>₱{item.amount}</span>
-            <div className="admin-revenue-chart__track" aria-hidden="true">
-              <div
-                className="admin-revenue-chart__bar"
-                style={{ height: `${(item.amount / maxRevenue) * 100}%` }}
-              />
-            </div>
-            <span>{item.day}</span>
+      {isLoading ? (
+        <p role="status">Loading revenue...</p>
+      ) : error ? (
+        <p role="alert">{error}</p>
+      ) : (
+        <>
+          {!hasRevenue && <p>No paid orders this week yet.</p>}
+
+          <div className="admin-revenue-chart__bars">
+            {weeklyRevenue.map((item) => (
+              <div className="admin-revenue-chart__day" key={item.dateKey}>
+                <span>
+                  ₱{item.amount.toLocaleString("en-PH", {
+                    maximumFractionDigits: 2,
+                  })}
+                </span>
+                <div className="admin-revenue-chart__track" aria-hidden="true">
+                  <div
+                    className="admin-revenue-chart__bar"
+                    style={{
+                      height: `${(item.amount / maxRevenue) * 100}%`,
+                    }}
+                  />
+                </div>
+                <span>{item.day}</span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </>
+      )}
     </section>
   );
 }

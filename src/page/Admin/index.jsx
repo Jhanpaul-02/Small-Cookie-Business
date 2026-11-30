@@ -391,7 +391,11 @@ export default function Admin() {
           <AdminOrderSnapshot orders={orders} />
         )}
         <div className="admin-analytics">
-          <AdminRevenueChart />
+          <AdminRevenueChart
+            orders={orders}
+            isLoading={isOrdersLoading}
+            error={ordersError}
+          />
           <AdminPopularProducts
             orders={orders}
             isLoading={isOrdersLoading}
