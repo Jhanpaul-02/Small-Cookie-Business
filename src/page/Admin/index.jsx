@@ -5,6 +5,7 @@ import AdminProducts from "../../components/Admin Products";
 import AdminOrderSnapshot from "../../components/Admin Order Snapshot";
 import AdminRevenueChart from "../../components/Admin Revenue Chart";
 import AdminPopularProducts from "../../components/Admin Popular Products";
+import AdminSalesReport from "../../components/Admin Sales Report";
 import "./styles.css";
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
@@ -402,6 +403,11 @@ export default function Admin() {
             error={ordersError}
           />
         </div>
+        <AdminSalesReport
+          orders={orders}
+          isLoading={isOrdersLoading}
+          error={ordersError}
+        />
         {!isOrdersLoading && !ordersError && (
           <AdminOrders
             orders={orders}
