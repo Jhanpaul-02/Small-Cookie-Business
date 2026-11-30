@@ -1,0 +1,91 @@
+.admin-sales-report {
+  margin-block: 24px;
+  padding: 20px;
+  border: 1px solid #e8ded2;
+  border-radius: 12px;
+  background: #fffdf9;
+}
+
+.admin-sales-report h2 {
+  margin: 0 0 16px;
+  color: #3a2821;
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.admin-sales-report > label,
+.admin-sales-report > select {
+  display: block;
+}
+
+.admin-sales-report > label,
+.admin-sales-report > div > label {
+  color: #806f64;
+  font-size: 0.85rem;
+}
+
+.admin-sales-report select,
+.admin-sales-report input {
+  padding: 9px 12px;
+  border: 1px solid #e8ded2;
+  border-radius: 8px;
+  background: #fffdf9;
+  color: #3a2821;
+  font: inherit;
+}
+
+.admin-sales-report > select {
+  min-width: 180px;
+  margin-top: 6px;
+}
+
+.admin-sales-report > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.admin-sales-report > div > label {
+  display: grid;
+  gap: 6px;
+}
+
+.admin-sales-report > div > p {
+  flex: 1;
+  min-width: 180px;
+  margin: 0;
+  padding: 16px;
+  border-radius: 8px;
+  background: #f4ead5;
+  color: #3a2821;
+}
+
+.admin-sales-report [role="status"],
+.admin-sales-report [role="alert"] {
+  margin-bottom: 0;
+  color: #806f64;
+}
+.admin-sales-report button {
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: #963b4b;
+  color: #fffdf9;
+  font: inherit;
+  cursor: pointer;
+}
+
+.admin-sales-report button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 500px) {
+  .admin-sales-report {
+    padding: 16px;
+  }
+
+  .admin-sales-report > div > p {
+    min-width: 100%;
+  }
+}
