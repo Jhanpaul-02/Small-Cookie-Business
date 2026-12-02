@@ -35,6 +35,7 @@ export default function AdminOrders({
             <option value="Baking">Baking</option>
             <option value="Ready">Ready</option>
             <option value="Completed">Completed</option>
+            <option value="Cancelled">Cancelled</option>
           </select>
         </div>
       </div>
@@ -49,6 +50,8 @@ export default function AdminOrders({
               <th scope="col">Customer</th>
               <th scope="col">Order details</th>
               <th scope="col">Boxes</th>
+              <th scope="col">Scheduled date</th>
+              <th scope="col">Baker review</th>
               <th scope="col">Total</th>
               <th scope="col">Payment</th>
               <th scope="col">Status</th>
@@ -79,6 +82,12 @@ export default function AdminOrders({
                   </ul>
                 </td>
                 <td>{order.boxes}</td>
+                <td>{order.scheduledDate ?? "Not scheduled"}</td>
+                <td>
+                  {order.requiresBakerReview
+                    ? "Review needed"
+                    : "No review needed"}
+                </td>
                 <td>{order.total}</td>
                 <td>
                   <select
@@ -99,7 +108,7 @@ export default function AdminOrders({
                     className="admin-orders__select admin-orders__status"
                     value={order.status}
                     aria-label={`Update status for order ${order.id}`}
-                    disabled={isUpdating}
+                    disabled={isUpdating || order.status === "Cancelled"}
                     onChange={(event) =>
                       onStatusChange(order.id, event.target.value)
                     }
@@ -108,6 +117,7 @@ export default function AdminOrders({
                     <option value="Baking">Baking</option>
                     <option value="Ready">Ready</option>
                     <option value="Completed">Completed</option>
+                    <option value="Cancelled">Cancelled</option>
                   </select>
                 </td>
               </tr>

@@ -23,6 +23,9 @@ export default function ShopPage({ boxQuantities, onQuantityChange }) {
   const [savedOrder, setSavedOrder] = useState(null);
   const [isSavingOrder, setIsSavingOrder] = useState(false);
   const [orderSaveError, setOrderSaveError] = useState("");
+  const [bakeEstimate, setBakeEstimate] = useState(null);
+  const [isBakeEstimateLoading, setIsBakeEstimateLoading] = useState(false);
+  const [bakeEstimateError, setBakeEstimateError] = useState("");
 
   const selectedProducts = products.filter(
     (product) => (boxQuantities[product.id] ?? 0) > 0,
@@ -87,6 +90,48 @@ export default function ShopPage({ boxQuantities, onQuantityChange }) {
 
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    if (totalBoxes === 0) return;
+
+    async function loadBakeEstimate() {
+      setIsBakeEstimateLoading(true);
+      setBakeEstimate(null);
+      setBakeEstimateError("");
+
+      try {
+        const response = await fetch(
+          `/api/baking-estimate?boxes=${totalBoxes}`,
+          { signal: controller.signal },
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(result.message || "Could not estimate a bake date.");
+        }
+
+        setBakeEstimate(result);
+      } catch (error) {
+        if (error.name === "AbortError") return;
+
+        console.error("Could not estimate bake date:", error);
+        setBakeEstimateError(
+          "We couldn't estimate a bake date. Please try again.",
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsBakeEstimateLoading(false);
+        }
+      }
+    }
+
+    loadBakeEstimate();
+
+    return () => controller.abort();
+  }, [totalBoxes]);
 
   function handleCustomerDetailsChange(event) {
     const { name, value } = event.target;
@@ -373,6 +418,24 @@ export default function ShopPage({ boxQuantities, onQuantityChange }) {
                 <option value="delivery">Delivery</option>
               </select>
 
+              <p>
+                <strong>Estimated bake and delivery date:</strong>{" "}
+                {totalBoxes === 0
+                  ? "Add boxes to see an estimate"
+                  : isBakeEstimateLoading
+                    ? "Calculating..."
+                    : bakeEstimateError
+                      ? "Unavailable"
+                      : (bakeEstimate?.estimatedDate ?? "Unavailable")}
+              </p>
+
+              {bakeEstimate?.requiresBakerReview && (
+                <p role="status">
+                  Orders over 20 boxes need baker confirmation. This date is an
+                  estimate.
+                </p>
+              )}
+
               {fulfillment === "delivery" && (
                 <>
                   <label htmlFor="delivery-address">Delivery address</label>
@@ -392,7 +455,17 @@ export default function ShopPage({ boxQuantities, onQuantityChange }) {
               Payment method: <strong>GCash</strong>. Payment is not connected
               yet.
             </p>
-            <button type="submit">Continue to payment →</button>
+            <button
+              type="submit"
+              disabled={
+                totalBoxes === 0 ||
+                isBakeEstimateLoading ||
+                Boolean(bakeEstimateError) ||
+                !bakeEstimate
+              }
+            >
+              Continue to payment →
+            </button>
           </form>
         </div>
 
@@ -423,6 +496,10 @@ export default function ShopPage({ boxQuantities, onQuantityChange }) {
                     <strong>Delivery address:</strong> {customerDetails.address}
                   </p>
                 )}
+                <p>
+                  <strong>Bake and delivery date:</strong>{" "}
+                  {savedOrder?.scheduledDate}
+                </p>
                 <button
                   type="button"
                   onClick={() => {
@@ -438,9 +515,15 @@ export default function ShopPage({ boxQuantities, onQuantityChange }) {
               <>
                 <h3 id="payment-heading">GCash payment (demo)</h3>
                 {orderSaveError && <p role="alert">{orderSaveError}</p>}
-                <p>
-                  Amount due: <strong>{formatPrice(displayedTotal)}</strong>
-                </p>
+                Amount due: <strong>{formatPrice(displayedTotal)}</strong>
+                <strong>Estimated bake and delivery date:</strong>{" "}
+                {bakeEstimate?.estimatedDate ?? "Unavailable"}
+                {bakeEstimate?.requiresBakerReview && (
+                  <p role="status">
+                    Orders over 20 boxes need baker confirmation. This date is
+                    an estimate.
+                  </p>
+                )}
                 <p>
                   This demo does not take payment. Secure GCash instructions
                   will go here when payment is connected.
