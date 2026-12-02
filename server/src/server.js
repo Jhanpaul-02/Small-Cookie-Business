@@ -6,6 +6,70 @@ const app = express();
 app.use(express.json());
 const PORT = process.env.PORT || 3000;
 
+const DEFAULT_BOX_CAPACITY = 20;
+const SCHEDULE_WINDOW_DAYS = 14;
+const MAX_SCHEDULE_DAYS = 3650;
+const ORDER_SCHEDULING_LOCK = 20261201;
+
+async function findBakeEstimate(database, boxCount) {
+  const requiresBakerReview = boxCount > DEFAULT_BOX_CAPACITY;
+
+  for (
+    let daysAhead = SCHEDULE_WINDOW_DAYS;
+    daysAhead <= MAX_SCHEDULE_DAYS;
+    daysAhead += SCHEDULE_WINDOW_DAYS
+  ) {
+    await database.query(
+      `INSERT INTO public.baking_schedule (bake_date, box_capacity)
+       SELECT
+         (NOW() AT TIME ZONE 'Asia/Manila')::date + days.day_offset,
+         $2::integer
+       FROM generate_series(1, $1::integer) AS days(day_offset)
+       ON CONFLICT (bake_date) DO NOTHING`,
+      [daysAhead, DEFAULT_BOX_CAPACITY],
+    );
+
+    const result = await database.query(
+      `SELECT
+         TO_CHAR(schedule.bake_date, 'YYYY-MM-DD') AS "bakeDate",
+         schedule.box_capacity AS "boxCapacity",
+         COALESCE(SUM(items.quantity), 0)::integer AS "reservedBoxes"
+       FROM public.baking_schedule schedule
+       LEFT JOIN public.orders orders
+         ON orders.scheduled_date = schedule.bake_date
+         AND orders.status <> 'Cancelled'
+       LEFT JOIN public.order_items items
+         ON items.order_id = orders.id
+       WHERE schedule.bake_date >
+         (NOW() AT TIME ZONE 'Asia/Manila')::date
+         AND schedule.bake_date <=
+         (NOW() AT TIME ZONE 'Asia/Manila')::date + $1::integer
+       GROUP BY schedule.bake_date, schedule.box_capacity
+       ORDER BY schedule.bake_date`,
+      [daysAhead],
+    );
+
+    const estimate = result.rows.find((date) => {
+      if (date.boxCapacity <= 0) return false;
+
+      if (requiresBakerReview) {
+        return date.reservedBoxes === 0;
+      }
+
+      return date.boxCapacity - date.reservedBoxes >= boxCount;
+    });
+
+    if (estimate) {
+      return {
+        estimatedDate: estimate.bakeDate,
+        requiresBakerReview,
+      };
+    }
+  }
+
+  return null;
+}
+
 app.get("/api/health", (req, res) => {
   res.json({ status: "ok", message: "Khaleb’s Cookies API is running." });
 });
@@ -140,6 +204,72 @@ app.patch("/api/products/:id/image", requireAdmin, async (req, res) => {
   }
 });
 
+app.get("/api/baking-dates", async (req, res) => {
+  try {
+    await pool.query(
+      `INSERT INTO public.baking_schedule (bake_date, box_capacity)
+       SELECT (NOW() AT TIME ZONE 'Asia/Manila')::date + days.day_offset, 20
+       FROM generate_series(1, 14) AS days(day_offset)
+       ON CONFLICT (bake_date) DO NOTHING`,
+    );
+
+    const result = await pool.query(
+      `SELECT
+         TO_CHAR(schedule.bake_date, 'YYYY-MM-DD') AS "bakeDate",
+         schedule.box_capacity AS "boxCapacity",
+         COALESCE(SUM(items.quantity), 0)::integer AS "reservedBoxes"
+       FROM public.baking_schedule schedule
+       LEFT JOIN public.orders orders
+         ON orders.scheduled_date = schedule.bake_date
+         AND orders.status <> 'Cancelled'
+       LEFT JOIN public.order_items items
+         ON items.order_id = orders.id
+       WHERE schedule.bake_date >
+         (NOW() AT TIME ZONE 'Asia/Manila')::date
+         AND schedule.bake_date <=
+         (NOW() AT TIME ZONE 'Asia/Manila')::date + 14
+       GROUP BY schedule.bake_date, schedule.box_capacity
+       ORDER BY schedule.bake_date`,
+    );
+
+    const dates = result.rows.map((date) => ({
+      ...date,
+      remainingBoxes: Math.max(date.boxCapacity - date.reservedBoxes, 0),
+    }));
+
+    return res.json(dates);
+  } catch (error) {
+    console.error("Baking dates fetch failed:", error.message);
+    return res.status(500).json({ message: "Could not load baking dates." });
+  }
+});
+
+app.get("/api/baking-estimate", async (req, res) => {
+  const boxCount =
+    typeof req.query.boxes === "string" ? Number(req.query.boxes) : NaN;
+
+  if (!Number.isSafeInteger(boxCount) || boxCount <= 0) {
+    return res.status(400).json({ message: "Invalid box quantity." });
+  }
+
+  try {
+    const estimate = await findBakeEstimate(pool, boxCount);
+
+    if (!estimate) {
+      return res.status(503).json({
+        message: "Could not find a baking date. Please contact the baker.",
+      });
+    }
+
+    return res.json(estimate);
+  } catch (error) {
+    console.error("Baking date estimate failed:", error.message);
+    return res.status(500).json({
+      message: "Could not estimate a baking date.",
+    });
+  }
+});
+
 app.post("/api/orders", async (req, res) => {
   const customerName =
     typeof req.body?.customerName === "string"
@@ -186,12 +316,21 @@ app.post("/api/orders", async (req, res) => {
   ) {
     return res.status(400).json({ message: "Invalid order items." });
   }
+  const totalBoxes = items.reduce((total, item) => total + item.quantity, 0);
+
+  if (!Number.isSafeInteger(totalBoxes)) {
+    return res.status(400).json({ message: "Invalid total box quantity." });
+  }
 
   let client;
 
   try {
     client = await pool.connect();
     await client.query("BEGIN");
+
+    await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [
+      ORDER_SCHEDULING_LOCK,
+    ]);
 
     const productIds = items.map((item) => item.productId);
     const quantities = items.map((item) => item.quantity);
@@ -210,6 +349,14 @@ app.post("/api/orders", async (req, res) => {
         message: "One or more selected products are unavailable.",
       });
     }
+    const bakeEstimate = await findBakeEstimate(client, totalBoxes);
+
+    if (!bakeEstimate) {
+      await client.query("ROLLBACK");
+      return res.status(503).json({
+        message: "Could not find a baking date. Please contact the baker.",
+      });
+    }
 
     const totalResult = await client.query(
       `SELECT SUM(p.price * item.quantity)::numeric(10, 2) AS total
@@ -222,17 +369,32 @@ app.post("/api/orders", async (req, res) => {
 
     const orderResult = await client.query(
       `INSERT INTO public.orders
-         (customer_name, customer_phone, fulfillment, delivery_address, total)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, total, status,
-                 payment_status AS "paymentStatus",
-                 created_at AS "createdAt"`,
+        (
+          customer_name,
+          customer_phone,
+          fulfillment,
+          delivery_address,
+          total,
+          scheduled_date,
+          requires_baker_review
+        )
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      RETURNING
+        id,
+        total,
+        status,
+        payment_status AS "paymentStatus",
+        created_at AS "createdAt",
+        TO_CHAR(scheduled_date, 'YYYY-MM-DD') AS "scheduledDate",
+        requires_baker_review AS "requiresBakerReview"`,
       [
         customerName,
         customerPhone,
         fulfillment,
         fulfillment === "delivery" ? deliveryAddress : null,
         totalResult.rows[0].total,
+        bakeEstimate.estimatedDate,
+        bakeEstimate.requiresBakerReview,
       ],
     );
 
@@ -281,6 +443,8 @@ app.get("/api/orders", requireAdmin, async (req, res) => {
          o.payment_status AS "paymentStatus",
          o.created_at AS "createdAt",
          o.paid_at AS "paidAt",
+         TO_CHAR(o.scheduled_date, 'YYYY-MM-DD') AS "scheduledDate",
+         o.requires_baker_review AS "requiresBakerReview",
          COALESCE(SUM(oi.quantity), 0)::integer AS boxes,
          COALESCE(
            json_agg(
@@ -309,7 +473,13 @@ app.get("/api/orders", requireAdmin, async (req, res) => {
 app.patch("/api/orders/:id/status", requireAdmin, async (req, res) => {
   const { id } = req.params;
   const { status } = req.body ?? {};
-  const allowedStatuses = ["Pending", "Baking", "Ready", "Completed"];
+  const allowedStatuses = [
+    "Pending",
+    "Baking",
+    "Ready",
+    "Completed",
+    "Cancelled",
+  ];
 
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
@@ -325,13 +495,24 @@ app.patch("/api/orders/:id/status", requireAdmin, async (req, res) => {
     const result = await pool.query(
       `UPDATE public.orders
        SET status = $2
-       WHERE id = $1
+       WHERE id = $1 AND status <> 'Cancelled'
        RETURNING id, status`,
       [id, status],
     );
 
     if (result.rowCount === 0) {
-      return res.status(404).json({ message: "Order not found." });
+      const existingOrder = await pool.query(
+        "SELECT id FROM public.orders WHERE id = $1",
+        [id],
+      );
+
+      if (existingOrder.rowCount === 0) {
+        return res.status(404).json({ message: "Order not found." });
+      }
+
+      return res.status(409).json({
+        message: "Cancelled orders cannot be changed.",
+      });
     }
 
     return res.json(result.rows[0]);
